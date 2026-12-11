@@ -21,6 +21,7 @@ Mode d'assemblage attendu (celui du robot, du schéma et de la simulation) :
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
@@ -47,8 +48,33 @@ def forward_kinematics(q1: float, q4: float, geometry: Geometry) -> Optional[Tup
     :return: (x, y) de la pointe du stylo dans R0 (m), ou None si la chaîne ne
              peut pas se fermer pour ces angles (|A2A4| > l2 + l3 ou < |l2 - l3|).
     """
-    # TODO : implémenter le modèle géométrique direct.
-    raise NotImplementedError("forward_kinematics n'est pas encore implémenté")
+    g = geometry
+
+    # Position des coudes A2 et A4
+    x2 = g.l1 * math.cos(q1)
+    y2 = g.l1 * math.sin(q1)
+    x4 = g.l0 + g.l4 * math.cos(q4)
+    y4 = g.l4 * math.sin(q4)
+
+    # Distance A2A4 et test de fermeture de la chaîne
+    d = math.hypot(x4 - x2, y4 - y2)
+    if d == 0 or d > g.l2 + g.l3 or d < abs(g.l2 - g.l3):
+        return None
+
+    # A3 = intersection des cercles (A2, l2) et (A4, l3), à gauche de A2->A4
+    a = (g.l2**2 - g.l3**2 + d**2) / (2 * d)
+    h = math.sqrt(max(g.l2**2 - a**2, 0.0))
+    ux = (x4 - x2) / d
+    uy = (y4 - y2) / d
+    x3 = x2 + a * ux - h * uy
+    y3 = y2 + a * uy + h * ux
+
+    # Pointe du stylo : P = A3 + pen_dx * u2 + pen_dy * v2
+    u2x = (x3 - x2) / g.l2
+    u2y = (y3 - y2) / g.l2
+    x = x3 + g.pen_dx * u2x - g.pen_dy * u2y
+    y = y3 + g.pen_dx * u2y + g.pen_dy * u2x
+    return (x, y)
 
 
 def inverse_kinematics(x: float, y: float, geometry: Geometry) -> Optional[Tuple[float, float]]:
@@ -63,5 +89,39 @@ def inverse_kinematics(x: float, y: float, geometry: Geometry) -> Optional[Tuple
     bras plan à 2 segments de longueurs l1 et |A2P|. Une fois A2 trouvé, on en déduit
     A3, puis A4 (et q4) par la chaîne droite A5 -> A4 -> A3.
     """
-    # TODO : implémenter le modèle géométrique inverse.
-    raise NotImplementedError("inverse_kinematics n'est pas encore implémenté")
+    g = geometry
+
+    # Le stylo est fixe sur link2 : |A2P| = r et angle beta entre A2A3 et A2P
+    r = math.hypot(g.l2 + g.pen_dx, g.pen_dy)
+    beta = math.atan2(g.pen_dy, g.l2 + g.pen_dx)
+
+    # A2 = intersection des cercles (A1, l1) et (P, r), à gauche de A1->P
+    d = math.hypot(x, y)
+    if d == 0 or d > g.l1 + r or d < abs(g.l1 - r):
+        return None
+    a = (g.l1**2 - r**2 + d**2) / (2 * d)
+    h = math.sqrt(max(g.l1**2 - a**2, 0.0))
+    ux = x / d
+    uy = y / d
+    x2 = a * ux - h * uy
+    y2 = a * uy + h * ux
+    q1 = math.atan2(y2, x2)
+
+    # A3 : direction A2->P tournée de -beta, à distance l2 de A2
+    phi = math.atan2(y - y2, x - x2) - beta
+    x3 = x2 + g.l2 * math.cos(phi)
+    y3 = y2 + g.l2 * math.sin(phi)
+
+    # A4 = intersection des cercles (A5, l4) et (A3, l3), à droite de A5->A3
+    d = math.hypot(x3 - g.l0, y3)
+    if d == 0 or d > g.l4 + g.l3 or d < abs(g.l4 - g.l3):
+        return None
+    a = (g.l4**2 - g.l3**2 + d**2) / (2 * d)
+    h = math.sqrt(max(g.l4**2 - a**2, 0.0))
+    ux = (x3 - g.l0) / d
+    uy = y3 / d
+    x4 = g.l0 + a * ux + h * uy
+    y4 = a * uy - h * ux
+    q4 = math.atan2(y4, x4 - g.l0)
+
+    return (q1, q4)
